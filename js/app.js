@@ -6,7 +6,7 @@ import {
   DAY_NAMES, MONTH_SHORT, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay, startOf, addDays,
 } from './dates.js';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.3.1';
 
 let store;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -75,11 +75,13 @@ function render() {
     title = 'Settings';
     view.innerHTML = settingsView();
   } else {
-    const now = new Date();
-    subtitle = `${DAY_NAMES[now.getDay()]}, ${now.getDate()} ${MONTH_NAMES[now.getMonth()]}`;
     view.innerHTML = homeView();
     countUp(before);
   }
+  const now = new Date();
+  const tabDate = $('#tab-date');
+  tabDate.textContent = `${MONTH_SHORT[now.getMonth()].toUpperCase()} ${now.getDate()}`;
+  tabDate.parentElement.setAttribute('aria-label', `Today, ${DAY_NAMES[now.getDay()]} ${now.getDate()} ${MONTH_NAMES[now.getMonth()]}`);
   $('#title').textContent = title;
   $('#subtitle').textContent = subtitle;
   $('#subtitle').hidden = !subtitle;
