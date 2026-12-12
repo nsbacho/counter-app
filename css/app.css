@@ -260,7 +260,7 @@ th { color: var(--ink-2); font-weight: 600; }
 .tabbar {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 10;
   bottom: calc(10px + env(safe-area-inset-bottom));
-  width: min(calc(100% - 28px), 380px);
+  width: min(calc(100% - 28px), 248px);
   display: flex; gap: 4px; padding: 6px;
   background: var(--surface-glass);
   -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px);
@@ -270,9 +270,8 @@ th { color: var(--ink-2); font-weight: 600; }
   flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 48px;
   text-decoration: none; font-size: 13px; font-weight: 600; color: var(--ink-2); border-radius: 999px;
 }
-.tabbar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; flex: none; }
+.tabbar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; flex: none; }
 .tabbar a.active { color: var(--accent-ink); background: var(--accent); }
-.tab-date { font-family: var(--font-num); font-size: 15px; font-weight: 700; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
 
 /* ---------- Toast ---------- */
 .toast {
