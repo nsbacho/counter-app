@@ -6,7 +6,7 @@ import {
   DAY_NAMES, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay,
 } from './dates.js';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 
 let store;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -106,7 +106,7 @@ function homeView() {
       </a>
       ${totalsBlock(a)}
       <div class="quick">
-        ${QUICK_SETS[a.quickSet].map((n) => `<button class="qbtn s${a.color}" data-action="quick" data-id="${esc(a.id)}" data-n="${n}" aria-label="Add ${n} ${esc(a.name)}">+${n}</button>`).join('')}
+        ${QUICK_SETS[a.quickSet].map((n) => `<button class="qbtn s${a.color}" data-action="quick" data-id="${esc(a.id)}" data-n="${n}" aria-label="Add ${n} ${esc(a.name)}">${n}</button>`).join('')}
         <button class="qbtn custom" data-action="custom" data-id="${esc(a.id)}">Custom</button>
       </div>
     </article>`).join('');
