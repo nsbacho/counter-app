@@ -1,12 +1,12 @@
 import { openStorage } from './db.js';
 import { Store, QUICK_SETS, toCSV, parseBackup, MAX_AMOUNT } from './store.js';
-import { totals, trend, buckets, heatmapDays } from './stats.js';
+import { totals, trend, buckets, heatmapDays, sumByDay } from './stats.js';
 import { heatmap, trendChart, compareChart, esc } from './charts.js';
 import {
-  DAY_NAMES, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay,
+  DAY_NAMES, MONTH_SHORT, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay, startOf, addDays,
 } from './dates.js';
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.3.0';
 
 let store;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -55,14 +55,18 @@ function render() {
   const r = route();
   const view = $('#view');
   const back = $('#back');
+  const before = new Map([...document.querySelectorAll('[data-today]')].map((el) => [el.dataset.today, el.dataset.value]));
   let title = 'Today';
+  let subtitle = '';
   back.hidden = true;
   if (r.name === 'activity') {
     const a = store.activity(r.id);
     if (!a) { location.hash = '#/'; return; }
     title = a.name;
+    subtitle = a.archived ? 'Archived' : '';
     back.hidden = false;
     view.innerHTML = activityView(a);
+    countUp(before);
   } else if (r.name === 'analysis') {
     title = 'Analysis';
     view.innerHTML = analysisView();
@@ -71,19 +75,67 @@ function render() {
     title = 'Settings';
     view.innerHTML = settingsView();
   } else {
+    const now = new Date();
+    subtitle = `${DAY_NAMES[now.getDay()]}, ${now.getDate()} ${MONTH_NAMES[now.getMonth()]}`;
     view.innerHTML = homeView();
+    countUp(before);
   }
   $('#title').textContent = title;
+  $('#subtitle').textContent = subtitle;
+  $('#subtitle').hidden = !subtitle;
+  document.body.dataset.view = r.name;
   document.title = `${title} · Rep Counter`;
   const tab = r.name === 'activity' ? 'home' : r.name;
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** Animate today's numbers from their previous value after a change. */
+function countUp(before) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('[data-today]').forEach((el) => {
+    const from = Number(before.get(el.dataset.today));
+    const to = Number(el.dataset.value);
+    if (!Number.isFinite(from) || from === to) return;
+    const t0 = performance.now();
+    const dur = 450;
+    el.classList.add('bump');
+    const tick = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      el.textContent = fmt(from + (to - from) * e);
+      if (k < 1) requestAnimationFrame(tick); else el.classList.remove('bump');
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+/** Seven small bars for the current week, today highlighted. */
+function weekStrip(a) {
+  const ws = store.settings.weekStart;
+  const now = new Date();
+  const todayKey = dayKey(now);
+  const start = startOf('week', now, ws);
+  const byDay = sumByDay(store.entriesFor(a.id));
+  const days = [...Array(7)].map((_, i) => {
+    const d = addDays(start, i);
+    const k = dayKey(d);
+    return { d, v: byDay.get(k) || 0, today: k === todayKey, future: d > now };
+  });
+  const max = Math.max(1, ...days.map((x) => x.v));
+  return `<div class="week-strip" role="img" aria-label="This week by day">${days.map((x) => `
+    <div class="wd${x.today ? ' is-today' : ''}${x.future ? ' future' : ''}">
+      <span class="wtrack"><span class="wbar s${a.color}" style="height:${x.v ? Math.max(12, Math.round((x.v / max) * 100)) : 0}%"></span></span>
+      <span class="wl">${DAY_NAMES[x.d.getDay()][0]}</span>
+    </div>`).join('')}</div>`;
 }
 
 // ---------- Views ----------
 function totalsBlock(a, big = true) {
   const t = totals(store.entriesFor(a.id), new Date(), store.settings.weekStart);
   return `
-    ${big ? `<div class="today"><span class="big" data-today="${esc(a.id)}">${fmt(t.today)}</span><span class="muted">today</span></div>` : ''}
+    ${big ? `<div class="hero"><div class="today"><span class="big" data-today="${esc(a.id)}" data-value="${t.today}">${fmt(t.today)}</span><span class="today-label">today</span></div>${weekStrip(a)}</div>` : ''}
     <dl class="periods">
       ${big ? '' : `<div><dt>Today</dt><dd>${fmt(t.today)}</dd></div>`}
       <div><dt>Week</dt><dd>${fmt(t.week)}</dd></div>
@@ -99,10 +151,9 @@ function homeView() {
     return `<div class="empty card"><p>No activities yet.</p><a class="btn primary" href="#/settings">Add an activity</a></div>`;
   }
   return acts.map((a) => `
-    <article class="card activity-card">
+    <article class="card activity-card tint-s${a.color}">
       <a class="card-head" href="#/activity/${encodeURIComponent(a.id)}">
-        <span class="dot s${a.color}"></span><h2>${esc(a.name)}</h2><span class="chev" aria-hidden="true">›</span>
-        <span class="sr-only">History</span>
+        <span class="dot s${a.color}"></span><h2>${esc(a.name)}</h2><span class="history-link">History <span aria-hidden="true">›</span></span>
       </a>
       ${totalsBlock(a)}
       <div class="quick">
@@ -135,10 +186,10 @@ function activityView(a) {
     }
   }
   return `
-    <article class="card">
+    <article class="card activity-card tint-s${a.color}">
       ${a.archived ? '<p class="note">This activity is archived. Restore it in Settings to log new reps.</p>' : ''}
-      ${totalsBlock(a, false)}
-      ${a.archived ? '' : `<button class="btn primary wide" data-action="add-entry" data-id="${esc(a.id)}">Add entry (any date and time)</button>`}
+      ${totalsBlock(a)}
+      ${a.archived ? '' : `<button class="btn primary wide" data-action="add-entry" data-id="${esc(a.id)}">Add entry</button>`}
     </article>
     <article class="card">
       <h3>History</h3>
@@ -520,9 +571,6 @@ const actions = {
     const n = Number(el.dataset.n);
     store.addEntry(a.id, n).then((e) => {
       toast(`+${n} ${a.name}`, () => store.deleteEntry(e.id));
-      const big = document.querySelector(`[data-today="${CSS.escape(a.id)}"]`);
-      big?.classList.add('bump');
-      setTimeout(() => big?.classList.remove('bump'), 300);
     });
   },
   custom(el) { const a = store.activity(el.dataset.id); entrySheet({ activityId: a.id, title: `Add ${a.name}` }); },
