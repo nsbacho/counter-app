@@ -6,7 +6,7 @@ import {
   DAY_NAMES, MONTH_SHORT, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay, startOf, addDays,
 } from './dates.js';
 
-export const APP_VERSION = '0.3.1';
+export const APP_VERSION = '0.3.2';
 
 let store;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -78,10 +78,6 @@ function render() {
     view.innerHTML = homeView();
     countUp(before);
   }
-  const now = new Date();
-  const tabDate = $('#tab-date');
-  tabDate.textContent = `${MONTH_SHORT[now.getMonth()].toUpperCase()} ${now.getDate()}`;
-  tabDate.parentElement.setAttribute('aria-label', `Today, ${DAY_NAMES[now.getDay()]} ${now.getDate()} ${MONTH_NAMES[now.getMonth()]}`);
   $('#title').textContent = title;
   $('#subtitle').textContent = subtitle;
   $('#subtitle').hidden = !subtitle;
@@ -91,7 +87,6 @@ function render() {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
 }
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /** Animate today's numbers from their previous value after a change. */
 function countUp(before) {

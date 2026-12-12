@@ -1,6 +1,6 @@
 // Service worker: caches the app so it opens with no connection.
 // Bump VERSION whenever a cached file changes.
-const VERSION = 'v0.3.1';
+const VERSION = 'v0.3.2';
 const CACHE = `rep-counter-${VERSION}`;
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
