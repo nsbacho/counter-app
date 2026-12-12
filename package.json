@@ -1,6 +1,6 @@
 {
   "name": "rep-counter",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "type": "module",
   "description": "Offline iPhone web app for counting reps",

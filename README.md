@@ -23,7 +23,7 @@ npm start        # serves the folder at http://localhost:8080
 npm test         # unit tests for dates, totals, charts data and storage (Node 20+)
 ```
 
-When you change any cached file, bump `VERSION` in `sw.js` so installed copies pick up the update.
+With every release, bump `VERSION` in `sw.js` (and `APP_VERSION` in `js/app.js`). The service worker fetches network-first, so phones that are online always get one consistent release; the cache is only used offline. Avoid removing page elements that older scripts expect without a fallback.
 
 ## Layout
 

@@ -100,6 +100,7 @@ main { padding: 0 14px; display: flex; flex-direction: column; gap: 14px; }
 .card .sub { margin: 0 0 16px; color: var(--ink-2); font-size: 14px; line-height: 1.45; }
 .empty { text-align: center; padding: 36px 20px; }
 .empty p { margin: 0 0 16px; color: var(--ink-2); }
+.error-card pre { white-space: pre-wrap; font-size: 12px; color: var(--ink-2); }
 .note { background: var(--surface-2); border-radius: 14px; padding: 10px 12px; font-size: 14px; margin: 0 0 14px; }
 
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }

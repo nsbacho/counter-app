@@ -6,7 +6,7 @@ import {
   DAY_NAMES, MONTH_SHORT, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay, startOf, addDays,
 } from './dates.js';
 
-export const APP_VERSION = '0.3.2';
+export const APP_VERSION = '0.3.3';
 
 let store;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -36,10 +36,34 @@ async function main() {
     $('#banner').hidden = false;
   }
   render();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW registration failed', e));
-  }
+  registerServiceWorker();
   navigator.storage?.persist?.().catch(() => {});
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  // When a new version takes over an already-open page, reload once so the
+  // page and its scripts are from the same release.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW registration failed', e));
+}
+
+/** Clear cached app files (not your data) and reload. Recovery if startup fails. */
+async function resetAppCache() {
+  try {
+    const regs = (await navigator.serviceWorker?.getRegistrations?.()) || [];
+    await Promise.all(regs.map((r) => r.unregister()));
+    const keys = (await globalThis.caches?.keys?.()) || [];
+    await Promise.all(keys.map((k) => caches.delete(k)));
+  } finally {
+    location.reload();
+  }
 }
 
 // ---------- Routing ----------
@@ -587,6 +611,7 @@ const actions = {
   'export-csv'() { saveFile(`rep-counter-${stamp()}.csv`, 'text/csv', toCSV(store)); },
   'export-json'() { saveFile(`rep-counter-backup-${stamp()}.json`, 'application/json', JSON.stringify(store.toBackup(), null, 2)); },
   undo() { const fn = toastUndo; hideToast(); fn?.(); },
+  'reset-cache'() { resetAppCache(); },
 };
 
 document.addEventListener('click', (ev) => {
@@ -634,7 +659,12 @@ document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeShe
 
 main().catch((e) => {
   console.error(e);
-  $('#view').innerHTML = `<div class="card"><p>Something went wrong starting the app.</p><pre>${esc(e.message)}</pre></div>`;
+  $('#view').innerHTML = `<div class="card error-card">
+    <p>Something went wrong starting the app.</p>
+    <pre>${esc(e.message)}</pre>
+    <p class="muted small">Your entries are safe. Refreshing the app files usually fixes this.</p>
+    <button class="btn primary wide" data-action="reset-cache">Refresh app files</button>
+  </div>`;
 });
 
 // Exposed for tests and debugging
