@@ -1,6 +1,13 @@
-// Service worker: caches the app so it opens with no connection.
-// Bump VERSION whenever a cached file changes.
-const VERSION = 'v0.3.2';
+// Service worker: keeps the app working with no connection.
+//
+// Strategy: network first for every file, so when online the page and its
+// scripts always come from the same (latest) release; the cache is only a
+// fallback for offline use. Requests revalidate with the server instead of
+// trusting the browser's HTTP cache, which could otherwise mix an old script
+// with a new page.
+//
+// Bump VERSION with every release.
+const VERSION = 'v0.3.3';
 const CACHE = `rep-counter-${VERSION}`;
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
@@ -9,7 +16,12 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      // cache: 'reload' skips the HTTP cache so the precache is never a stale mix
+      .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -20,20 +32,20 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Network first for the page itself (so updates arrive when online),
-// cache first for everything else.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  if (req.mode === 'navigate') {
-    e.respondWith(
-      fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put('./index.html', copy));
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return;
+  const key = req.mode === 'navigate' ? './index.html' : req;
+  e.respondWith(
+    fetch(req, { cache: 'no-cache' })
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(key, copy));
+        }
         return res;
-      }).catch(() => caches.match('./index.html')),
-    );
-    return;
-  }
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req)));
+      })
+      .catch(() => caches.match(key, { ignoreSearch: true }).then((hit) => hit || Response.error())),
+  );
 });
