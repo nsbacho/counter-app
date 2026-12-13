@@ -1,12 +1,12 @@
 import { openStorage } from './db.js';
-import { Store, QUICK_SETS, toCSV, parseBackup, MAX_AMOUNT } from './store.js';
+import { Store, QUICK_SETS, toCSV, parseBackup, MAX_AMOUNT, BACKUP_FREQUENCIES } from './store.js';
 import { totals, trend, buckets, heatmapDays, sumByDay } from './stats.js';
 import { heatmap, trendChart, compareChart, esc } from './charts.js';
 import {
   DAY_NAMES, MONTH_SHORT, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay, startOf, addDays,
 } from './dates.js';
 
-export const APP_VERSION = '0.3.4';
+export const APP_VERSION = '0.3.5';
 
 let store;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -166,12 +166,38 @@ function totalsBlock(a, big = true) {
     </dl>`;
 }
 
+/** Whole days between two dates, by local calendar day. */
+const daysBetween = (a, b) => Math.round((startOfDay(b) - startOfDay(a)) / 86_400_000);
+
+function lastBackupText(now = new Date()) {
+  const last = store.backup.lastBackupAt;
+  if (!last) return 'Never';
+  return `${formatDay(last, now)}, ${formatTime(last)}`;
+}
+
+function backupBanner() {
+  if (!store.backupDue()) return '';
+  const last = store.backup.lastBackupAt;
+  const n = last ? daysBetween(last, new Date()) : 0;
+  const msg = !last ? 'You haven’t backed up yet.'
+    : n <= 1 ? 'Your last backup was yesterday.'
+    : `Your last backup was ${fmt(n)} days ago.`;
+  return `
+    <aside class="card backup-nudge" aria-label="Backup reminder">
+      <div class="bn-text"><b>Time to back up</b><span>${msg} Save a copy to Files or iCloud Drive.</span></div>
+      <div class="bn-btns">
+        <button class="btn small" data-action="backup-later">Later</button>
+        <button class="btn small primary" data-action="export-json">Back up now</button>
+      </div>
+    </aside>`;
+}
+
 function homeView() {
   const acts = store.activeActivities();
   if (!acts.length) {
-    return `<div class="empty card"><p>No activities yet.</p><a class="btn primary" href="#/settings">Add an activity</a></div>`;
+    return `${backupBanner()}<div class="empty card"><p>No activities yet.</p><a class="btn primary" href="#/settings">Add an activity</a></div>`;
   }
-  return acts.map((a) => `
+  return backupBanner() + acts.map((a) => `
     <article class="card activity-card tint-s${a.color}">
       <a class="card-head" href="#/activity/${encodeURIComponent(a.id)}">
         <span class="dot s${a.color}"></span><h2>${esc(a.name)}</h2><span class="history-link">History <span aria-hidden="true">›</span></span>
@@ -385,11 +411,26 @@ function settingsView() {
       </label>
     </article>
     <article class="card">
+      <h3>Backup</h3>
+      <label class="field row">
+        <span>Backup reminder</span>
+        <input type="checkbox" role="switch" class="switch" data-action="backup-on" ${store.backup.on ? 'checked' : ''}>
+      </label>
+      ${store.backup.on ? `
+      <label class="field row">
+        <span>Remind me</span>
+        <select data-action="backup-frequency">
+          ${BACKUP_FREQUENCIES.map((f) => `<option value="${f}" ${store.backup.frequency === f ? 'selected' : ''}>${f[0].toUpperCase() + f.slice(1)}</option>`).join('')}
+        </select>
+      </label>` : ''}
+      <div class="field row"><span>Last backed up</span><span class="muted">${esc(lastBackupText())}</span></div>
+      <button class="btn primary wide" data-action="export-json">Back up now</button>
+    </article>
+    <article class="card">
       <h3>Your data</h3>
       <p class="sub">Everything is stored only on this device. Export a backup now and then, and before deleting the app.</p>
       <div class="btn-col">
         <button class="btn" data-action="export-csv">Export CSV (for spreadsheets)</button>
-        <button class="btn" data-action="export-json">Export backup (JSON)</button>
         <label class="btn">Restore from backup…<input type="file" accept=".json,application/json" data-action="import" hidden></label>
       </div>
       <p class="muted small">${fmt(store.entries.length)} entries · ${store.activities.length} activities · version ${APP_VERSION}</p>
@@ -575,13 +616,14 @@ function hideTip() {
 async function saveFile(name, type, text) {
   const file = new File([text], name, { type });
   if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad|Android/.test(navigator.userAgent)) {
-    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
   }
   const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url; a.download = name;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return true;
 }
 const stamp = () => dayKey(new Date());
 
@@ -609,7 +651,12 @@ const actions = {
   'restore-activity'(el) { const a = store.activity(el.dataset.id); store.restoreActivity(a.id).then(() => toast(`Restored ${a.name}`)); },
   'delete-activity'(el) { confirmDeleteSheet(store.activity(el.dataset.id)); },
   'export-csv'() { saveFile(`rep-counter-${stamp()}.csv`, 'text/csv', toCSV(store)); },
-  'export-json'() { saveFile(`rep-counter-backup-${stamp()}.json`, 'application/json', JSON.stringify(store.toBackup(), null, 2)); },
+  async 'export-json'() {
+    const ok = await saveFile(`rep-counter-backup-${stamp()}.json`, 'application/json', JSON.stringify(store.toBackup(), null, 2));
+    // iOS can't tell us the file was saved, so any backup not cancelled counts.
+    if (ok) { await store.markBackedUp(); toast('Backup saved'); }
+  },
+  'backup-later'() { store.snoozeBackupReminder(); },
   undo() { const fn = toastUndo; hideToast(); fn?.(); },
   'reset-cache'() { resetAppCache(); },
 };
@@ -630,6 +677,8 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (el.dataset.action === 'week-start') store.setSetting('weekStart', Number(el.value));
+  if (el.dataset.action === 'backup-on') store.setBackup({ on: el.checked });
+  if (el.dataset.action === 'backup-frequency') store.setBackup({ frequency: el.value });
   if (el.dataset.action === 'pick-select') { ui[el.dataset.key] = el.value; render(); }
   if (el.dataset.action === 'import' && el.files[0]) {
     const text = await el.files[0].text();

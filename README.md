@@ -8,7 +8,7 @@ An iPhone web app for counting push-ups, squats and any other reps, with totals 
 2. Tap **Share**, then **Add to Home Screen**.
 3. Open it from the home screen. It runs full screen and works without a connection.
 
-Data lives in the browser storage of that home-screen app. Use **Settings → Export backup** now and then, and **Restore from backup** to bring it back on a new phone.
+Data lives in the browser storage of that home-screen app. iOS can't back it up silently, so the app reminds you instead: when a backup is due (weekly by default; daily, monthly or off in **Settings → Backup**), Today shows a banner with **Back up now**, which saves a backup file through the share sheet (for example to iCloud Drive). **Restore from backup** brings it back on a new phone.
 
 ## Hosting (GitHub Pages)
 

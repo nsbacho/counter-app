@@ -7,7 +7,7 @@
 // with a new page.
 //
 // Bump VERSION with every release.
-const VERSION = 'v0.3.4';
+const VERSION = 'v0.3.5';
 const CACHE = `rep-counter-${VERSION}`;
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',

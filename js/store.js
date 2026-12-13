@@ -5,8 +5,12 @@
 //   Activity: id, userId, name, quickSet, order, color, archived, createdAt, updatedAt
 //   Entry:    id, userId, activityId, amount, timestamp, tz, createdAt, updatedAt
 //   Settings: weekStart
+//   Backup reminder (meta 'backup', this device only, not in backup files and
+//   kept on restore): on, frequency, lastBackupAt, snoozedUntil
 // userId is null for now (single user). ids are UUIDs so records from
 // different devices never collide. Every record has updatedAt for merging.
+
+import { startOfDay, addDays } from './dates.js';
 
 export const SCHEMA_VERSION = 1;
 export const QUICK_SETS = {
@@ -17,6 +21,23 @@ export const QUICK_SETS = {
 export const COLOR_SLOTS = 8;
 export const MAX_AMOUNT = 100000;
 const DEFAULT_SETTINGS = { weekStart: 1 };
+export const BACKUP_FREQUENCIES = ['daily', 'weekly', 'monthly'];
+const DEFAULT_BACKUP = { on: true, frequency: 'weekly', lastBackupAt: null, snoozedUntil: null };
+
+/** Local midnight on the day the next backup is due after `last`. */
+export function nextBackupDay(last, frequency) {
+  const d = startOfDay(last);
+  if (frequency === 'daily') return addDays(d, 1);
+  if (frequency === 'monthly') {
+    // Same day next month, or that month's last day (31 Jan -> 28/29 Feb).
+    const day = d.getDate();
+    const x = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    const last = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate();
+    x.setDate(Math.min(day, last));
+    return x;
+  }
+  return addDays(d, 7);
+}
 
 export function uuid() {
   if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
@@ -40,6 +61,7 @@ export class Store {
     this.activities = [];
     this.entries = [];
     this.settings = { ...DEFAULT_SETTINGS };
+    this.backup = { ...DEFAULT_BACKUP };
     this.listeners = new Set();
   }
 
@@ -51,6 +73,7 @@ export class Store {
     this.entries = entries;
     const m = Object.fromEntries(meta.map((r) => [r.key, r.value]));
     this.settings = { ...DEFAULT_SETTINGS, ...(m.settings || {}) };
+    this.backup = { ...DEFAULT_BACKUP, ...(m.backup || {}) };
     if (!m.seeded) {
       await this.addActivity('Push-ups', '5-25');
       await this.addActivity('Squats', '5-25');
@@ -180,6 +203,32 @@ export class Store {
     this.emit();
   }
 
+  // ---- Backup reminder ----
+  async setBackup(patch) {
+    this.backup = { ...this.backup, ...patch };
+    await this.db.put('meta', { key: 'backup', value: this.backup });
+    this.emit();
+  }
+
+  /** Record a backup export the user did not cancel. */
+  markBackedUp(when = new Date()) {
+    return this.setBackup({ lastBackupAt: new Date(when).toISOString(), snoozedUntil: null });
+  }
+
+  /** "Later": hide the reminder until the next day. */
+  snoozeBackupReminder(now = new Date()) {
+    return this.setBackup({ snoozedUntil: addDays(startOfDay(now), 1).toISOString() });
+  }
+
+  /** Whether to show the backup reminder now. */
+  backupDue(now = new Date()) {
+    const { on, frequency, lastBackupAt, snoozedUntil } = this.backup;
+    if (!on || !this.entries.length) return false;
+    if (snoozedUntil && Date.parse(snoozedUntil) > +now) return false;
+    if (!lastBackupAt) return true;
+    return +now >= +nextBackupDay(lastBackupAt, frequency);
+  }
+
   // ---- Backup ----
   toBackup() {
     return {
@@ -201,6 +250,8 @@ export class Store {
         { key: 'settings', value: b.settings },
         { key: 'seeded', value: true },
         { key: 'schemaVersion', value: SCHEMA_VERSION },
+        // Reminder settings and "Last backed up" belong to this device.
+        { key: 'backup', value: this.backup },
       ],
     });
     this.activities = b.activities;

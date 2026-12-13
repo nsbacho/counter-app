@@ -85,3 +85,47 @@ test('CSV export quotes names and lists entries oldest first', async () => {
   assert.ok(lines[1].startsWith('2026-02-01,09:05,"Push-ups, ""wide""",4,'));
   assert.equal(lines.length, 3);
 });
+
+test('backup reminder: due rules', async () => {
+  const s = await fresh();
+  const now = new Date(2026, 11, 13, 9);
+  assert.equal(s.backup.on, true);
+  assert.equal(s.backup.frequency, 'weekly');
+  assert.equal(s.backupDue(now), false, 'not due with no entries');
+  await s.addEntry(s.activities[0].id, 5);
+  assert.equal(s.backupDue(now), true, 'due when never backed up');
+  await s.snoozeBackupReminder(now);
+  assert.equal(s.backupDue(new Date(2026, 11, 13, 23)), false, 'Later hides it today');
+  assert.equal(s.backupDue(new Date(2026, 11, 14, 0, 1)), true, 'back the next day');
+  await s.markBackedUp(new Date(2026, 11, 13, 22));
+  assert.equal(s.backupDue(new Date(2026, 11, 19, 23)), false);
+  assert.equal(s.backupDue(new Date(2026, 11, 20, 0, 1)), true, 'weekly');
+  await s.setBackup({ frequency: 'daily' });
+  assert.equal(s.backupDue(new Date(2026, 11, 13, 23)), false);
+  assert.equal(s.backupDue(new Date(2026, 11, 14, 0, 1)), true, 'daily');
+  await s.setBackup({ on: false });
+  assert.equal(s.backupDue(new Date(2027, 0, 1)), false, 'off');
+});
+
+test('backup reminder: monthly clamps to month end', async () => {
+  const { nextBackupDay } = await import('../js/store.js');
+  assert.deepEqual(nextBackupDay(new Date(2027, 0, 31, 15), 'monthly'), new Date(2027, 1, 28));
+  assert.deepEqual(nextBackupDay(new Date(2026, 11, 13), 'monthly'), new Date(2027, 0, 13));
+});
+
+test('backup reminder: kept on device across reload and restore', async () => {
+  const db = memoryStorage();
+  const s = new Store(db);
+  await s.load();
+  await s.addEntry(s.activities[0].id, 5);
+  const file = JSON.stringify(s.toBackup());
+  await s.markBackedUp(new Date(2026, 11, 13));
+  await s.setBackup({ frequency: 'monthly' });
+  await s.restoreBackup(file);
+  assert.equal(s.backup.lastBackupAt, new Date(2026, 11, 13).toISOString(), 'restore does not change Last backed up');
+  const s2 = new Store(db);
+  await s2.load();
+  assert.equal(s2.backup.frequency, 'monthly');
+  assert.equal(s2.backup.lastBackupAt, new Date(2026, 11, 13).toISOString());
+  assert.equal(JSON.parse(file).backup, undefined, 'not written into backup files');
+});
