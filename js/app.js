@@ -6,7 +6,7 @@ import {
   DAY_NAMES, MONTH_SHORT, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay, startOf, addDays,
 } from './dates.js';
 
-export const APP_VERSION = '0.3.3';
+export const APP_VERSION = '0.3.4';
 
 let store;
 const $ = (sel, root = document) => root.querySelector(sel);

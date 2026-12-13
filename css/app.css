@@ -88,7 +88,7 @@ a { color: inherit; }
   align-self: center;
 }
 body[data-view="activity"] .topbar { align-items: center; }
-body[data-view="home"] .topbar { display: none; }
+body[data-view="home"] .topbar, body:not([data-view]) .topbar { display: none; }
 body[data-view="home"] main { padding-top: 16px; }
 body[data-view="activity"] .topbar h1 { font-size: 26px; }
 .banner { margin: 0 22px 12px; padding: 10px 14px; border-radius: 14px; background: #fff3d6; color: #5b4200; font-size: 14px; }
