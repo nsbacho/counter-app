@@ -17,9 +17,16 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+  <script>
+    // Pick the screen before first paint so the header never flashes on launch.
+    (function () {
+      var h = location.hash.replace(/^#\/?/, '').split('/')[0];
+      document.body.dataset.view = h === 'analysis' || h === 'settings' ? h : h === 'activity' ? 'activity' : 'home';
+    })();
+  </script>
   <header class="topbar">
     <button id="back" class="back" hidden aria-label="Back">‹</button>
-    <div class="titles"><p id="subtitle" class="subtitle" hidden></p><h1 id="title">Today</h1></div>
+    <div class="titles"><p id="subtitle" class="subtitle" hidden></p><h1 id="title"></h1></div>
   </header>
   <div id="banner" class="banner" role="status" hidden></div>
   <main id="view" aria-live="polite"></main>
