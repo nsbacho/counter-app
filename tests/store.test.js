@@ -72,7 +72,7 @@ test('backup round trip and validation', async () => {
   assert.throws(() => parseBackup('{"nope":1}'), /not a Rep Counter backup/);
   assert.throws(() => parseBackup('not json'), /not valid JSON/);
   const bad = JSON.parse(json); bad.entries[0].activityId = 'missing';
-  assert.throws(() => parseBackup(bad), /Entry 1 is invalid/);
+  assert.throws(() => parseBackup(bad), /None of the entries/);
 });
 
 test('CSV export quotes names and lists entries oldest first', async () => {

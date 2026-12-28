@@ -120,14 +120,16 @@ main { padding: 0 14px; display: flex; flex-direction: column; gap: 14px; }
     var(--surface);
 }
 .card-head { display: flex; align-items: center; gap: 8px; text-decoration: none; margin: -2px 0 0; }
-.card-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; flex: 1; }
-.history-link { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.card-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.history-link { flex: none; font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .chev { color: var(--ink-3); font-size: 18px; line-height: 1; }
 
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 14px 0 18px; }
 .today { display: flex; flex-direction: column; min-width: 0; }
 .big {
-  font-family: var(--font-num); font-size: 68px; font-weight: 600; letter-spacing: -0.045em; line-height: 0.92;
+  font-family: var(--font-num); font-weight: 600; letter-spacing: -0.045em; line-height: 0.92;
+  /* Long totals shrink to fit beside the week bars; --len is the number of characters */
+  font-size: min(68px, calc((100vw - 210px) / (var(--len, 1) * 0.58)));
   font-variant-numeric: tabular-nums; display: inline-block; transform-origin: left bottom;
   transition: transform .25s cubic-bezier(.2, .8, .2, 1.2);
 }
@@ -147,7 +149,7 @@ main { padding: 0 14px; display: flex; flex-direction: column; gap: 14px; }
 .periods div { min-width: 0; padding: 0 8px; border-left: 1px solid var(--grid); }
 .periods div:first-child { border-left: 0; padding-left: 0; }
 .periods dt { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.09em; color: var(--ink-2); white-space: nowrap; }
-.periods dd { margin: 4px 0 0; font-family: var(--font-num); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; }
+.periods dd { margin: 4px 0 0; font-family: var(--font-num); font-size: min(18px, calc((25vw - 34px) / (var(--len, 1) * 0.58))); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; }
 .card:not(.activity-card) .periods { grid-template-columns: repeat(5, 1fr); border-top: 0; padding-top: 0; }
 
 .quick { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.35fr); gap: 6px; }
@@ -195,6 +197,7 @@ main { padding: 0 14px; display: flex; flex-direction: column; gap: 14px; }
 .act-row { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--grid); }
 .act-row:last-child { border-bottom: 0; }
 .act-name { flex: 1; display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 6px 0; text-align: left; text-decoration: none; min-width: 0; flex-wrap: wrap; font-size: 16px; font-weight: 500; }
+.act-name .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .act-name .small { flex-basis: 100%; padding-left: 18px; font-weight: 400; }
 .field { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; border: 0; padding: 0; }
 .field > span, .field legend { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; color: var(--ink-2); padding: 0; }
@@ -286,7 +289,9 @@ th { color: var(--ink-2); font-weight: 600; }
   transition: transform .25s cubic-bezier(.2, .8, .2, 1.2), opacity .2s;
 }
 .toast.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
-.toast span { flex: 1; }
+.toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast.bad { border-radius: 22px; background: var(--danger); color: #fff; }
+.toast button { flex: none; }
 .toast button { border: 0; border-radius: 999px; background: color-mix(in oklab, var(--surface) 18%, transparent); color: inherit; font-weight: 600; font-size: 14px; padding: 6px 12px; }
 
 /* ---------- Bottom sheet ---------- */
@@ -321,7 +326,7 @@ th { color: var(--ink-2); font-weight: 600; }
   .quick { gap: 5px; }
   .qbtn { font-size: 15px; height: 42px; }
   .qbtn.custom { font-size: 11.5px; }
-  .big { font-size: 56px; }
+  .big { font-size: min(56px, calc((100vw - 190px) / (var(--len, 1) * 0.58))); }
   .week-strip { gap: 5px; grid-template-columns: repeat(7, 10px); }
   .wtrack { width: 10px; height: 40px; }
   .chips { margin: 0 -16px 12px; padding: 0 16px; }
@@ -350,3 +355,4 @@ th { color: var(--ink-2); font-weight: 600; }
 .switch:checked { background: var(--s2); }
 .switch:checked::after { transform: translateX(20px); }
 .field.row > span.muted { color: var(--ink-2); font-weight: 400; }
+.sheet { overflow-wrap: anywhere; }

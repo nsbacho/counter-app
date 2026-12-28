@@ -12,17 +12,21 @@ export function startOfDay(d) {
   return x;
 }
 
+// Where clocks change at midnight, that day starts at 01:00. Stepping on from
+// it must go back to 00:00, or every later day would be an hour off.
+const isStartOfDay = (d) => +startOfDay(d) === +new Date(d);
+
 export function addDays(d, n) {
   const x = new Date(d);
-  x.setDate(x.getDate() + n); // setDate keeps local midnight across DST changes
-  return x;
+  x.setDate(x.getDate() + n);
+  return isStartOfDay(d) ? startOfDay(x) : x;
 }
 
 export function addMonths(d, n) {
   const x = new Date(d);
   x.setDate(1);
   x.setMonth(x.getMonth() + n);
-  return x;
+  return isStartOfDay(d) ? startOfDay(x) : x;
 }
 
 /** weekStart: 0 = Sunday, 1 = Monday, ... 6 = Saturday */
@@ -33,15 +37,15 @@ export function startOfWeek(d, weekStart = 1) {
 }
 
 export function startOfMonth(d) {
-  const x = startOfDay(d);
+  const x = new Date(d);
   x.setDate(1);
-  return x;
+  return startOfDay(x);
 }
 
 export function startOfYear(d) {
-  const x = startOfMonth(d);
-  x.setMonth(0);
-  return x;
+  const x = new Date(d);
+  x.setMonth(0, 1);
+  return startOfDay(x);
 }
 
 export function startOf(gran, d, weekStart = 1) {
@@ -84,7 +88,58 @@ export function toLocalInput(d) {
 export function fromLocalInput(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(s || '');
   if (!m) return null;
-  return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  const d = new Date(2000, +m[2] - 1, 1, +m[4], +m[5]);
+  d.setFullYear(+m[1], +m[2] - 1, +m[3]); // new Date(26, ...) would mean 1926
+  return d;
+}
+
+let tzCache = { at: -Infinity, tz: null };
+/** The phone's current time zone, or null. Looked up at most once a second. */
+export function localTz() {
+  const now = performance.now();
+  if (now - tzCache.at > 1000) {
+    let tz = null;
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* unknown */ }
+    tzCache = { at: now, tz };
+  }
+  return tzCache.tz;
+}
+
+const formatters = new Map();
+function formatter(tz) {
+  if (!formatters.has(tz)) {
+    let f = null;
+    try {
+      f = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+      });
+    } catch { /* not a time zone this phone knows */ }
+    formatters.set(tz, f);
+  }
+  return formatters.get(tz);
+}
+
+const wallCache = new Map();
+/**
+ * The date and time the clock showed where the entry was logged, as a local
+ * Date. Reps logged at 21:00 in New York stay on that day when viewed in London.
+ */
+export function entryTime(e) {
+  const here = localTz();
+  if (!e.tz || e.tz === here) return new Date(e.timestamp);
+  const key = `${here}|${e.tz}|${e.timestamp}`;
+  let ms = wallCache.get(key);
+  if (ms === undefined) {
+    const d = new Date(e.timestamp);
+    const f = formatter(e.tz);
+    ms = +d;
+    if (f) {
+      const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, Number(x.value)]));
+      ms = +new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    }
+    wallCache.set(key, ms);
+  }
+  return new Date(ms);
 }
 
 export function formatTime(d) {
