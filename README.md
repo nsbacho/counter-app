@@ -23,7 +23,7 @@ npm start        # serves the folder at http://localhost:8080
 npm test         # unit tests for dates, totals, charts data and storage (Node 20+)
 ```
 
-With every release, bump `VERSION` in `sw.js` (and `APP_VERSION` in `js/app.js`). The service worker fetches network-first, so phones that are online always get one consistent release; the cache is only used offline. Avoid removing page elements that older scripts expect without a fallback.
+With every release, bump `VERSION` in `sw.js` (and `APP_VERSION` in `js/app.js`). The service worker fetches network-first and falls back to its saved copy when offline or when the network takes longer than 2.5 seconds. The saved copy is replaced only when `VERSION` changes. Avoid removing page elements that older scripts expect without a fallback.
 
 ## Layout
 
@@ -32,10 +32,17 @@ With every release, bump `VERSION` in `sw.js` (and `APP_VERSION` in `js/app.js`)
 | `index.html`, `css/app.css` | Page shell and styles (light and dark) |
 | `js/app.js` | Screens, routing, sheets, undo toast, export/import |
 | `js/store.js` | Data model and all changes; backup and CSV format |
-| `js/db.js` | IndexedDB storage, with localStorage/memory fallback |
+| `js/db.js` | IndexedDB storage: all-or-nothing writes, reconnects if the phone drops the connection; localStorage/memory only where IndexedDB doesn't exist |
 | `js/stats.js`, `js/dates.js` | Totals, buckets, moving average, heatmap days; local-time date maths |
 | `js/charts.js` | Hand-drawn SVG heatmap, trend and comparison charts |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline cache and home-screen install |
+
+## Data safety
+
+- A change is shown only after it is saved. If saving fails, the app says so and offers to try again.
+- Entries that can't be read are set aside in storage, not deleted. **Settings → Your data** shows how many, and backups include them.
+- Each entry counts on the calendar day where it was logged, even when viewed in another time zone.
+- Every site at `https://<user>.github.io` shares one browser storage area. If you publish other projects there, consider giving this app its own address. Data doesn't move with the address: back up first, then restore at the new one.
 
 ## Ready for later
 

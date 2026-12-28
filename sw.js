@@ -1,14 +1,18 @@
-// Service worker: keeps the app working with no connection.
+// Service worker: keeps the app working with no connection or a poor one.
 //
-// Strategy: network first for every file, so when online the page and its
-// scripts always come from the same (latest) release; the cache is only a
-// fallback for offline use. Requests revalidate with the server instead of
-// trusting the browser's HTTP cache, which could otherwise mix an old script
-// with a new page.
+// Strategy: network first, so an online phone gets the latest release, but if
+// the network has not answered within WAIT the saved copy is used instead. After
+// one slow answer the next requests use the saved copy straight away, so the
+// page and its scripts come from the same place and the waits do not add up.
 //
-// Bump VERSION with every release.
-const VERSION = 'v0.3.5';
+// The saved copy is written only at install, all files together, so it is
+// always one complete release. Requests revalidate with the server instead of
+// trusting the browser's HTTP cache, which could mix an old script with a new page.
+//
+// Bump VERSION with every release, or phones keep the old saved copy.
+const VERSION = 'v0.4.0';
 const CACHE = `rep-counter-${VERSION}`;
+const WAIT = 2500;
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/db.js', './js/store.js', './js/stats.js', './js/dates.js', './js/charts.js',
@@ -32,20 +36,23 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+let slowUntil = 0;
+
+async function respond(req) {
+  const saved = await caches.open(CACHE)
+    .then((c) => c.match(req.mode === 'navigate' ? './index.html' : req, { ignoreSearch: true }))
+    .catch(() => undefined);
+  if (saved && Date.now() < slowUntil) return saved;
+  const network = fetch(req, { cache: 'no-cache' });
+  if (!saved) return network;
+  let timer;
+  const giveUp = new Promise((res) => {
+    timer = setTimeout(() => { slowUntil = Date.now() + 10_000; res(saved); }, WAIT);
+  });
+  return Promise.race([network.catch(() => saved), giveUp]).finally(() => clearTimeout(timer));
+}
+
 self.addEventListener('fetch', (e) => {
-  const req = e.request;
-  const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== location.origin) return;
-  const key = req.mode === 'navigate' ? './index.html' : req;
-  e.respondWith(
-    fetch(req, { cache: 'no-cache' })
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(key, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(key, { ignoreSearch: true }).then((hit) => hit || Response.error())),
-  );
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith(respond(e.request));
 });

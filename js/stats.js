@@ -1,8 +1,8 @@
 // Totals and chart series, all computed from entries so edits and
 // backdated entries update every view.
-import { startOf, step, dayKey, startOfDay } from './dates.js';
+import { startOf, step, dayKey, startOfDay, entryTime } from './dates.js';
 
-const ts = (e) => new Date(e.timestamp).getTime();
+const ts = (e) => entryTime(e).getTime();
 
 export function totals(entries, now = new Date(), weekStart = 1) {
   const out = { today: 0, week: 0, month: 0, year: 0, all: 0 };
@@ -23,7 +23,7 @@ export function totals(entries, now = new Date(), weekStart = 1) {
 export function sumByDay(entries) {
   const m = new Map();
   for (const e of entries) {
-    const k = dayKey(e.timestamp);
+    const k = dayKey(entryTime(e));
     m.set(k, (m.get(k) || 0) + e.amount);
   }
   return m;
@@ -73,6 +73,18 @@ export function trend(entries, gran, count, window, now = new Date(), weekStart 
   const all = buckets(entries, gran, count + window - 1, now, weekStart);
   const avg = movingAverage(all.map((b) => b.value), window);
   return all.slice(window - 1).map((b, i) => ({ ...b, avg: avg[i + window - 1] }));
+}
+
+/**
+ * How many of the last `count` periods to average over: from the period of the
+ * first entry to now, so the time before you started does not count as zero.
+ */
+export function periodsSinceStart(entries, gran, count, now = new Date(), weekStart = 1) {
+  const first = entries.reduce((m, e) => Math.min(m, ts(e)), Infinity);
+  const from = startOf(gran, now, weekStart);
+  let n = 1;
+  for (let d = from; n < count && first < +d; n++) d = step(gran, d, -1);
+  return n;
 }
 
 /** Days for a calendar heatmap: whole weeks covering the last `weeks` weeks up to today. */

@@ -1,12 +1,12 @@
-import { openStorage } from './db.js';
+import { openStorage, AppError } from './db.js';
 import { Store, QUICK_SETS, toCSV, parseBackup, MAX_AMOUNT, BACKUP_FREQUENCIES } from './store.js';
-import { totals, trend, buckets, heatmapDays, sumByDay } from './stats.js';
+import { totals, trend, buckets, heatmapDays, sumByDay, periodsSinceStart } from './stats.js';
 import { heatmap, trendChart, compareChart, esc } from './charts.js';
 import {
-  DAY_NAMES, MONTH_SHORT, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay, startOf, addDays,
+  DAY_NAMES, MONTH_SHORT, dayKey, formatDay, formatTime, toLocalInput, fromLocalInput, formatBucket, startOfDay, startOf, addDays, entryTime, localTz,
 } from './dates.js';
 
-export const APP_VERSION = '0.3.5';
+export const APP_VERSION = '0.4.0';
 
 let store;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -22,11 +22,17 @@ async function main() {
   store = new Store(storage);
   await store.load();
   store.subscribe(render);
+  // Keep other open tabs in step.
+  if (globalThis.BroadcastChannel) {
+    const channel = new BroadcastChannel('rep-counter');
+    store.onSaved = () => channel.postMessage('saved');
+    channel.onmessage = () => reread();
+  }
   window.addEventListener('hashchange', () => { hideTip(); closeSheet(); render(); window.scrollTo(0, 0); });
   let lastDay = dayKey(new Date());
   const refreshIfNewDay = () => { const k = dayKey(new Date()); if (k !== lastDay) { lastDay = k; render(); } };
   setInterval(refreshIfNewDay, 30_000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshIfNewDay(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshIfNewDay(); reread(); } });
   let rw = window.innerWidth;
   window.addEventListener('resize', () => { if (Math.abs(window.innerWidth - rw) > 20) { rw = window.innerWidth; if (route().name === 'analysis') render(); } });
   if (storage.kind !== 'indexeddb') {
@@ -36,9 +42,13 @@ async function main() {
     $('#banner').hidden = false;
   }
   render();
+  if (store.recovered) toast(`Added back ${fmt(store.recovered)} ${store.recovered === 1 ? 'entry' : 'entries'} saved separately earlier`);
   registerServiceWorker();
   navigator.storage?.persist?.().catch(() => {});
 }
+
+/** Pick up changes from other tabs. This also reconnects storage after a pause. */
+function reread() { store.refresh().catch((e) => console.warn('Could not re-read data', e)); }
 
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
@@ -54,13 +64,13 @@ function registerServiceWorker() {
   navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW registration failed', e));
 }
 
-/** Clear cached app files (not your data) and reload. Recovery if startup fails. */
+/** Clear this app's cached files (not your data, nor other apps at this address) and reload. */
 async function resetAppCache() {
   try {
     const regs = (await navigator.serviceWorker?.getRegistrations?.()) || [];
-    await Promise.all(regs.map((r) => r.unregister()));
+    await Promise.all(regs.filter((r) => r.scope === new URL('./', document.baseURI).href).map((r) => r.unregister()));
     const keys = (await globalThis.caches?.keys?.()) || [];
-    await Promise.all(keys.map((k) => caches.delete(k)));
+    await Promise.all(keys.filter((k) => k.startsWith('rep-counter-')).map((k) => caches.delete(k)));
   } finally {
     location.reload();
   }
@@ -69,7 +79,9 @@ async function resetAppCache() {
 // ---------- Routing ----------
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
-  if (parts[0] === 'activity' && parts[1]) return { name: 'activity', id: decodeURIComponent(parts[1]) };
+  if (parts[0] === 'activity' && parts[1]) {
+    try { return { name: 'activity', id: decodeURIComponent(parts[1]) }; } catch { return { name: 'home' }; }
+  }
   if (parts[0] === 'analysis') return { name: 'analysis' };
   if (parts[0] === 'settings') return { name: 'settings' };
   return { name: 'home' };
@@ -155,14 +167,15 @@ function weekStrip(a) {
 // ---------- Views ----------
 function totalsBlock(a, big = true) {
   const t = totals(store.entriesFor(a.id), new Date(), store.settings.weekStart);
+  const dd = (n) => `<dd style="--len:${fmt(n).length}">${fmt(n)}</dd>`;
   return `
-    ${big ? `<div class="hero"><div class="today"><span class="big" data-today="${esc(a.id)}" data-value="${t.today}">${fmt(t.today)}</span><span class="today-label">today</span></div>${weekStrip(a)}</div>` : ''}
+    ${big ? `<div class="hero"><div class="today"><span class="big" style="--len:${fmt(t.today).length}" data-today="${esc(a.id)}" data-value="${t.today}">${fmt(t.today)}</span><span class="today-label">today</span></div>${weekStrip(a)}</div>` : ''}
     <dl class="periods">
-      ${big ? '' : `<div><dt>Today</dt><dd>${fmt(t.today)}</dd></div>`}
-      <div><dt>Week</dt><dd>${fmt(t.week)}</dd></div>
-      <div><dt>Month</dt><dd>${fmt(t.month)}</dd></div>
-      <div><dt>Year</dt><dd>${fmt(t.year)}</dd></div>
-      <div><dt>All time</dt><dd>${fmt(t.all)}</dd></div>
+      ${big ? '' : `<div><dt>Today</dt>${dd(t.today)}</div>`}
+      <div><dt>Week</dt>${dd(t.week)}</div>
+      <div><dt>Month</dt>${dd(t.month)}</div>
+      <div><dt>Year</dt>${dd(t.year)}</div>
+      <div><dt>All time</dt>${dd(t.all)}</div>
     </dl>`;
 }
 
@@ -212,23 +225,23 @@ function homeView() {
 
 function activityView(a) {
   if (ui.historyFor !== a.id) { ui.historyFor = a.id; ui.historyLimit = 100; }
-  const entries = store.entriesFor(a.id).sort((x, y) => y.timestamp.localeCompare(x.timestamp));
+  const entries = store.entriesFor(a.id).sort((x, y) => entryTime(y) - entryTime(x));
   const shown = entries.slice(0, ui.historyLimit);
   const groups = new Map();
   for (const e of shown) {
-    const k = dayKey(e.timestamp);
+    const k = dayKey(entryTime(e));
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(e);
   }
   const dayTotals = new Map();
-  for (const e of entries) { const k = dayKey(e.timestamp); dayTotals.set(k, (dayTotals.get(k) || 0) + e.amount); }
+  for (const e of entries) { const k = dayKey(entryTime(e)); dayTotals.set(k, (dayTotals.get(k) || 0) + e.amount); }
   const now = new Date();
   let hist = '';
   for (const [k, list] of groups) {
-    hist += `<li class="day-head"><span>${formatDay(list[0].timestamp, now)}</span><span>${fmt(dayTotals.get(k))}</span></li>`;
+    hist += `<li class="day-head"><span>${formatDay(entryTime(list[0]), now)}</span><span>${fmt(dayTotals.get(k))}</span></li>`;
     for (const e of list) {
       hist += `<li><button class="entry-row" data-action="edit-entry" data-entry="${esc(e.id)}">
-        <span class="muted">${formatTime(e.timestamp)}</span><span class="amt">+${fmt(e.amount)}</span><span class="chev" aria-hidden="true">›</span>
+        <span class="muted">${formatTime(entryTime(e))}</span><span class="amt">+${fmt(e.amount)}</span><span class="chev" aria-hidden="true">›</span>
       </button></li>`;
     }
   }
@@ -334,10 +347,11 @@ function drawCharts() {
   const pts = trend(store.entriesFor(ui.trendAct), ui.trendGran, tr.count, tr.window, now, ws);
   trendEl.innerHTML = trendChart(pts, { width, gran: ui.trendGran, color: act.color, avgLabel: tr.avg });
   const total = pts.reduce((s, p) => s + p.value, 0);
+  const periods = periodsSinceStart(store.entriesFor(ui.trendAct), ui.trendGran, tr.count, now, ws);
   const best = pts.reduce((b, p) => (p.value > b.value ? p : b), pts[0]);
   $('#trend-summary').innerHTML = `
     <div><span class="muted">Total</span><b>${fmt(total)}</b></div>
-    <div><span class="muted">Average ${tr.label}</span><b>${fmt(total / pts.length)}</b></div>
+    <div><span class="muted">Average ${tr.label}</span><b>${fmt(total / periods)}</b></div>
     <div><span class="muted">Best</span><b>${best.value ? fmt(best.value) : '–'}</b></div>`;
   $('#trend-table').innerHTML = table(['Period', 'Reps', tr.avg],
     pts.slice().reverse().map((p) => [formatBucket(ui.trendGran, p.start, ws), fmt(p.value), fmt(p.avg)]));
@@ -379,7 +393,7 @@ function settingsView() {
         ${active.map((a, i) => `
           <li class="act-row">
             <button class="act-name" data-action="edit-activity" data-id="${esc(a.id)}">
-              <span class="dot s${a.color}"></span><span>${esc(a.name)}</span><span class="muted small">Buttons ${setName[a.quickSet]}</span>
+              <span class="dot s${a.color}"></span><span class="name">${esc(a.name)}</span><span class="muted small">Buttons ${setName[a.quickSet]}</span>
             </button>
             <button class="icon-btn" data-action="move" data-id="${esc(a.id)}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move ${esc(a.name)} up">↑</button>
             <button class="icon-btn" data-action="move" data-id="${esc(a.id)}" data-dir="1" ${i === active.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(a.name)} down">↓</button>
@@ -395,7 +409,7 @@ function settingsView() {
       <ul class="list">
         ${archived.map((a) => `
           <li class="act-row">
-            <a class="act-name" href="#/activity/${encodeURIComponent(a.id)}"><span class="dot s${a.color}"></span><span>${esc(a.name)}</span></a>
+            <a class="act-name" href="#/activity/${encodeURIComponent(a.id)}"><span class="dot s${a.color}"></span><span class="name">${esc(a.name)}</span></a>
             <button class="btn small" data-action="restore-activity" data-id="${esc(a.id)}">Restore</button>
             <button class="btn small danger" data-action="delete-activity" data-id="${esc(a.id)}">Delete</button>
           </li>`).join('')}
@@ -433,6 +447,7 @@ function settingsView() {
         <button class="btn" data-action="export-csv">Export CSV (for spreadsheets)</button>
         <label class="btn">Restore from backup…<input type="file" accept=".json,application/json" data-action="import" hidden></label>
       </div>
+      ${store.setAside.length ? `<p class="note">${fmt(store.setAside.length)} damaged ${store.setAside.length === 1 ? 'entry is' : 'entries are'} set aside and not counted. Nothing was deleted, and backups include ${store.setAside.length === 1 ? 'it' : 'them'}.</p>` : ''}
       <p class="muted small">${fmt(store.entries.length)} entries · ${store.activities.length} activities · version ${APP_VERSION}</p>
     </article>`;
 }
@@ -452,11 +467,38 @@ function closeSheet() {
   w.hidden = true;
   $('#sheet').innerHTML = '';
 }
-function sheetError(msg) { const el = $('#sheet .error'); if (el) el.textContent = msg; }
+function sheetError(msg) { const el = $('#sheet .error'); if (el) el.textContent = msg; else toast(msg); }
+
+/** What to tell the user when a change fails. Changes are all-or-nothing. */
+function failText(e) {
+  if (e instanceof AppError) return e.message;
+  console.error(e);
+  if (e?.name === 'QuotaExceededError') return 'Not saved. This device is out of storage space.';
+  return 'That wasn’t saved.';
+}
+
+/** Run a change outside a sheet. If it fails, say so and offer to try again. */
+async function attempt(fn) {
+  try {
+    await fn();
+  } catch (e) {
+    render(); // put switches and menus back to what is saved
+    toast(failText(e), e instanceof AppError ? null : () => attempt(fn), { label: 'Try again', bad: true });
+  }
+}
+
+/** Run a sheet's action once at a time, so a double tap cannot do it twice. */
+let sheetBusy = false;
+async function runSheet(key, arg) {
+  const fn = sheetActions?.[key];
+  if (!fn || sheetBusy) return;
+  sheetBusy = true;
+  try { await fn(arg); } catch (e) { sheetError(failText(e)); } finally { sheetBusy = false; }
+}
 
 function entrySheet({ activityId, entry, title }) {
   const a = store.activity(activityId);
-  const when = entry ? new Date(entry.timestamp) : new Date();
+  const when = entry ? entryTime(entry) : new Date();
   openSheet(`
     <form data-form="entry">
       <h3>${esc(title)}</h3>
@@ -476,9 +518,12 @@ function entrySheet({ activityId, entry, title }) {
       const ts = fromLocalInput(form.when.value);
       if (!Number.isInteger(amount) || amount < 1 || amount > MAX_AMOUNT) return sheetError(`Enter a whole number from 1 to ${fmt(MAX_AMOUNT)}.`);
       if (!ts) return sheetError('Choose a date and time.');
+      const moved = !entry || form.when.value !== toLocalInput(when);
+      if (moved && +ts > Date.now() + 60_000) return sheetError('That date and time is in the future.');
+      if (moved && ts.getFullYear() < 2000) return sheetError('Check the year.');
       if (entry) {
-        const before = { amount: entry.amount, timestamp: entry.timestamp };
-        await store.updateEntry(entry.id, { amount, timestamp: ts });
+        const before = { amount: entry.amount, timestamp: entry.timestamp, tz: entry.tz };
+        await store.updateEntry(entry.id, moved ? { amount, timestamp: ts, tz: localTz() } : { amount });
         closeSheet();
         toast('Entry updated', () => store.updateEntry(entry.id, before));
       } else {
@@ -491,7 +536,7 @@ function entrySheet({ activityId, entry, title }) {
     async delete() {
       const removed = await store.deleteEntry(entry.id);
       closeSheet();
-      toast(`Deleted ${fmt(removed.amount)} ${a.name}`, () => store.restoreEntry(removed));
+      if (removed) toast(`Deleted ${fmt(removed.amount)} ${a.name}`, () => store.restoreEntry(removed));
     },
   });
   if (!entry) $('#sheet input[name=amount]').focus();
@@ -530,6 +575,7 @@ function removeSheet(a) {
   openSheet(`
     <h3>Remove ${esc(a.name)}?</h3>
     <p class="sub">Archive hides it from Today and keeps its history; you can restore it later. Delete removes it and its ${fmt(n)} ${n === 1 ? 'entry' : 'entries'} for good.</p>
+    <p class="error" role="alert"></p>
     <div class="btn-col">
       <button class="btn primary" data-action="sheet:archive">Archive (keep history)</button>
       <button class="btn danger" data-action="sheet:delete">Delete permanently…</button>
@@ -549,6 +595,7 @@ function confirmDeleteSheet(a) {
   openSheet(`
     <h3>Delete ${esc(a.name)} for good?</h3>
     <p class="sub">This removes the activity and all ${fmt(n)} of its ${n === 1 ? 'entry' : 'entries'}. It cannot be undone. Consider exporting a backup first.</p>
+    <p class="error" role="alert"></p>
     <div class="btn-col">
       <button class="btn danger" data-action="sheet:confirm">Delete ${esc(a.name)} and its entries</button>
       <button class="btn" data-action="sheet:cancel">Cancel</button>
@@ -567,6 +614,8 @@ function restoreSheet(backup, raw) {
     <h3>Restore this backup?</h3>
     <p class="sub">The backup has ${fmt(backup.activities.length)} activities and ${fmt(backup.entries.length)} entries.
     It will <b>replace</b> what is on this device now (${fmt(store.activities.length)} activities, ${fmt(store.entries.length)} entries).</p>
+    ${backup.damaged ? `<p class="note">${fmt(backup.damaged)} damaged ${backup.damaged === 1 ? 'entry' : 'entries'} in the file can’t be read. ${backup.damaged === 1 ? 'It' : 'They'} will be set aside, not counted.</p>` : ''}
+    <p class="error" role="alert"></p>
     <div class="btn-col">
       <button class="btn primary" data-action="sheet:confirm">Replace with backup</button>
       <button class="btn" data-action="sheet:cancel">Cancel</button>
@@ -582,13 +631,14 @@ function restoreSheet(backup, raw) {
 // ---------- Toast with undo ----------
 let toastTimer = null;
 let toastUndo = null;
-function toast(msg, undo) {
+function toast(msg, undo, { label = 'Undo', bad = false } = {}) {
   const el = $('#toast');
   toastUndo = undo || null;
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-action="undo">Undo</button>' : ''}`;
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button data-action="undo">${label}</button>` : ''}`;
+  el.classList.toggle('bad', bad);
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, undo ? 6000 : 2500);
+  toastTimer = setTimeout(hideToast, bad ? 10_000 : undo ? 6000 : 2500);
 }
 function hideToast() { $('#toast').classList.remove('show'); toastUndo = null; }
 
@@ -613,17 +663,64 @@ function hideTip() {
 }
 
 // ---------- Files ----------
-async function saveFile(name, type, text) {
-  const file = new File([text], name, { type });
-  if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad|Android/.test(navigator.userAgent)) {
-    try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
-  }
+function downloadFile(file) {
   const url = URL.createObjectURL(file);
   const a = document.createElement('a');
-  a.href = url; a.download = name;
+  a.href = url; a.download = file.name;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  return true;
+}
+
+/** Hand a file to the share sheet, or download it. `then` runs unless it was cancelled or failed. */
+async function saveFile(file, then = () => {}) {
+  if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad|Android/.test(navigator.userAgent)) {
+    try {
+      await navigator.share({ files: [file], title: file.name });
+    } catch (e) {
+      if (e.name !== 'AbortError') { console.warn('Sharing failed', e); shareFailedSheet(file, then); }
+      return;
+    }
+  } else {
+    downloadFile(file);
+  }
+  then();
+}
+
+function shareFailedSheet(file, then) {
+  openSheet(`
+    <h3>The file wasn’t saved</h3>
+    <p class="sub">The share sheet didn’t open. Try again, or download the file instead.</p>
+    <div class="btn-col">
+      <button class="btn primary" data-action="sheet:again">Try again</button>
+      <button class="btn" data-action="sheet:download">Download instead</button>
+      <button class="btn" data-action="sheet:cancel">Cancel</button>
+    </div>`, {
+    // Not awaited: the share sheet can stay open for as long as the user likes.
+    again() { closeSheet(); saveFile(file, then); },
+    download() { closeSheet(); downloadFile(file); then(); },
+  });
+}
+
+function exportBackup() {
+  const madeAt = new Date();
+  const file = new File([JSON.stringify(store.toBackup(), null, 2)], `rep-counter-backup-${stamp()}.json`, { type: 'application/json' });
+  saveFile(file, () => backupCheckSheet(madeAt));
+}
+
+/** The phone can't tell the app whether the file was kept, so ask before resetting the reminder. */
+function backupCheckSheet(madeAt) {
+  openSheet(`
+    <h3>Did you save the backup?</h3>
+    <p class="sub">The app can’t check this itself. If you’re not sure, look for the file in Files or iCloud Drive.</p>
+    <p class="error" role="alert"></p>
+    <div class="btn-col">
+      <button class="btn primary" data-action="sheet:saved">Yes, it’s saved</button>
+      <button class="btn" data-action="sheet:again">No, try again</button>
+      <button class="btn" data-action="sheet:cancel">Not now</button>
+    </div>`, {
+    async saved() { await store.markBackedUp(madeAt); closeSheet(); toast('Backup recorded'); },
+    again() { closeSheet(); exportBackup(); },
+  });
 }
 const stamp = () => dayKey(new Date());
 
@@ -632,7 +729,8 @@ const actions = {
   quick(el) {
     const a = store.activity(el.dataset.id);
     const n = Number(el.dataset.n);
-    store.addEntry(a.id, n).then((e) => {
+    attempt(async () => {
+      const e = await store.addEntry(a.id, n);
       toast(`+${n} ${a.name}`, () => store.deleteEntry(e.id));
     });
   },
@@ -646,19 +744,16 @@ const actions = {
   pick(el) { ui[el.dataset.key] = el.dataset.val; hideTip(); render(); },
   'new-activity'() { activitySheet(null); },
   'edit-activity'(el) { activitySheet(store.activity(el.dataset.id)); },
-  move(el) { store.moveActivity(el.dataset.id, Number(el.dataset.dir)); },
+  move(el) { const { id, dir } = el.dataset; attempt(() => store.moveActivity(id, Number(dir))); },
   'remove-activity'(el) { removeSheet(store.activity(el.dataset.id)); },
-  'restore-activity'(el) { const a = store.activity(el.dataset.id); store.restoreActivity(a.id).then(() => toast(`Restored ${a.name}`)); },
+  'restore-activity'(el) { const a = store.activity(el.dataset.id); attempt(async () => { await store.restoreActivity(a.id); toast(`Restored ${a.name}`); }); },
   'delete-activity'(el) { confirmDeleteSheet(store.activity(el.dataset.id)); },
-  'export-csv'() { saveFile(`rep-counter-${stamp()}.csv`, 'text/csv', toCSV(store)); },
-  async 'export-json'() {
-    const ok = await saveFile(`rep-counter-backup-${stamp()}.json`, 'application/json', JSON.stringify(store.toBackup(), null, 2));
-    // iOS can't tell us the file was saved, so any backup not cancelled counts.
-    if (ok) { await store.markBackedUp(); toast('Backup saved'); }
-  },
-  'backup-later'() { store.snoozeBackupReminder(); },
-  undo() { const fn = toastUndo; hideToast(); fn?.(); },
+  'export-csv'() { saveFile(new File([toCSV(store)], `rep-counter-${stamp()}.csv`, { type: 'text/csv' })); },
+  'export-json'() { exportBackup(); },
+  'backup-later'() { attempt(() => store.snoozeBackupReminder()); },
+  undo() { const fn = toastUndo; hideToast(); if (fn) attempt(fn); },
   'reset-cache'() { resetAppCache(); },
+  reload() { location.reload(); },
 };
 
 document.addEventListener('click', (ev) => {
@@ -668,7 +763,7 @@ document.addEventListener('click', (ev) => {
   if (name.startsWith('sheet:')) {
     const key = name.slice(6);
     if (key === 'cancel') return closeSheet();
-    sheetActions?.[key]?.(el);
+    runSheet(key, el);
     return;
   }
   actions[name]?.(el, ev);
@@ -676,20 +771,20 @@ document.addEventListener('click', (ev) => {
 
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
-  if (el.dataset.action === 'week-start') store.setSetting('weekStart', Number(el.value));
-  if (el.dataset.action === 'backup-on') store.setBackup({ on: el.checked });
-  if (el.dataset.action === 'backup-frequency') store.setBackup({ frequency: el.value });
+  if (el.dataset.action === 'week-start') { const d = Number(el.value); attempt(() => store.setSetting('weekStart', d)); }
+  if (el.dataset.action === 'backup-on') { const on = el.checked; attempt(() => store.setBackup({ on })); }
+  if (el.dataset.action === 'backup-frequency') { const frequency = el.value; attempt(() => store.setBackup({ frequency })); }
   if (el.dataset.action === 'pick-select') { ui[el.dataset.key] = el.value; render(); }
   if (el.dataset.action === 'import' && el.files[0]) {
     const text = await el.files[0].text();
     el.value = '';
-    try { restoreSheet(parseBackup(text), text); } catch (e) { toast(e.message); }
+    try { restoreSheet(parseBackup(text), text); } catch (e) { toast(e instanceof AppError ? e.message : 'That file can’t be read.', null, { bad: true }); }
   }
 });
 
-document.addEventListener('submit', async (ev) => {
+document.addEventListener('submit', (ev) => {
   ev.preventDefault();
-  try { await sheetActions?.submit?.(ev.target); } catch (e) { sheetError(e.message); }
+  runSheet('submit', ev.target);
 });
 
 document.addEventListener('pointerdown', (ev) => {
@@ -708,10 +803,15 @@ document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeShe
 
 main().catch((e) => {
   console.error(e);
-  $('#view').innerHTML = `<div class="card error-card">
+  const cantOpen = e instanceof AppError && e.code === 'OPEN';
+  $('#view').innerHTML = cantOpen ? `<div class="card error-card">
+    <p><b>Couldn’t open your data</b></p>
+    <p class="muted">The phone didn’t let the app read its storage. Nothing has been changed or deleted. If trying again doesn’t help, close the app fully and reopen it, or restart the phone. Don’t delete the app: that would delete your data.</p>
+    <button class="btn primary wide" data-action="reload">Try again</button>
+  </div>` : `<div class="card error-card">
     <p>Something went wrong starting the app.</p>
     <pre>${esc(e.message)}</pre>
-    <p class="muted small">Your entries are safe. Refreshing the app files usually fixes this.</p>
+    <p class="muted small">Refreshing the app files often fixes this and doesn’t touch your entries. Don’t delete the app: that would delete your data.</p>
     <button class="btn primary wide" data-action="reset-cache">Refresh app files</button>
   </div>`;
 });
